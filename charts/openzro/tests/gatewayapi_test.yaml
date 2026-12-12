@@ -1,0 +1,108 @@
+suite: gateway api routes
+templates:
+  - gatewayapi.yaml
+
+# Shared Gateway for every route, plus a second "edge" Gateway that only
+# the browser-facing routes attach to, and a separate gRPC host.
+tests:
+  - it: routes default to the shared parentRefs and gateway hostname
+    set:
+      gatewayApi.enabled: true
+      gatewayApi.createGateway: false
+      gatewayApi.parentRefs:
+        - name: shared-gw
+          namespace: gw
+          sectionName: https
+      gatewayApi.gateway.hostname: vpn.example.com
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-openzro-management-grpc
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: shared-gw
+              namespace: gw
+              sectionName: https
+      - equal:
+          path: spec.hostnames
+          value: [vpn.example.com]
+
+  - it: a route can attach to its own list of parentRefs
+    set:
+      gatewayApi.enabled: true
+      gatewayApi.createGateway: false
+      gatewayApi.parentRefs:
+        - name: shared-gw
+          namespace: gw
+      gatewayApi.gateway.hostname: vpn.example.com
+      gatewayApi.routes.dashboard.parentRefs:
+        - name: shared-gw
+          namespace: gw
+        - name: edge-gw
+          namespace: gw
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-openzro-dashboard
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: shared-gw
+              namespace: gw
+            - name: edge-gw
+              namespace: gw
+      - equal:
+          path: spec.hostnames
+          value: [vpn.example.com]
+
+  - it: a route can serve its own list of hostnames
+    set:
+      gatewayApi.enabled: true
+      gatewayApi.createGateway: false
+      gatewayApi.parentRefs:
+        - name: shared-gw
+      gatewayApi.gateway.hostname: vpn.example.com
+      gatewayApi.routes.managementGrpc.hostnames:
+        - vpn.example.com
+        - grpc.example.com
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-openzro-management-grpc
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value: [vpn.example.com, grpc.example.com]
+
+  - it: signal keeps honouring the single-hostname override
+    set:
+      gatewayApi.enabled: true
+      gatewayApi.createGateway: false
+      gatewayApi.parentRefs:
+        - name: shared-gw
+      gatewayApi.gateway.hostname: vpn.example.com
+      gatewayApi.routes.signal.hostname: signal.example.com
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-openzro-signal
+    asserts:
+      - equal:
+          path: spec.hostnames
+          value: [signal.example.com]
+
+  - it: per-route parentRefs override the chart-emitted Gateway too
+    set:
+      gatewayApi.enabled: true
+      gatewayApi.createGateway: true
+      gatewayApi.gatewayClassName: envoy
+      gatewayApi.gateway.hostname: vpn.example.com
+      gatewayApi.routes.dex.parentRefs:
+        - name: edge-gw
+    documentSelector:
+      path: metadata.name
+      value: RELEASE-NAME-openzro-dex
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: edge-gw

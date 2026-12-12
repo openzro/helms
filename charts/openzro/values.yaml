@@ -2580,6 +2580,18 @@ gatewayApi:
   ##     route, hence its broad `PathPrefix: /` default. Order routes
   ##     so the management/api Routes win on `/api*`, etc.
   ##
+  ## Per-route attachment (optional, any route):
+  ##   parentRefs: [...]  attach this route to these Gateways instead
+  ##                      of the chart-wide default. A list, so a route
+  ##                      can sit on two Gateways during a migration.
+  ##   hostnames: [...]   serve these hosts instead of
+  ##                      gateway.hostname (signal also takes the
+  ##                      single `hostname` key).
+  ## Typical split: browser-facing routes (dashboard, management REST,
+  ## dex) on a Gateway behind a CDN/WAF, while the long-lived gRPC
+  ## routes (managementGrpc, signal) stay on a directly reachable
+  ## Gateway — CDN proxies tend to cut idle bidi streams.
+  ##
   routes:
     dashboard:
       enabled: true
