@@ -413,3 +413,31 @@ configSecret.name=<this>.
 {{- printf "%s-dex-config" (include "openzro.fullname" .) -}}
 {{- end -}}
 
+
+{{/*
+Gateway API: parentRefs for one route. A route's own `parentRefs`
+list wins; otherwise the chart-wide default (the chart-emitted Gateway
+or gatewayApi.parentRefs). Lets browser-facing routes attach to a
+different Gateway (e.g. one behind a CDN/WAF) than gRPC routes.
+Usage: include "openzro.gatewayApi.parentRefs" (dict "route" $r "default" $parents)
+*/}}
+{{- define "openzro.gatewayApi.parentRefs" -}}
+{{- toYaml (default .default .route.parentRefs) -}}
+{{- end -}}
+
+{{/*
+Gateway API: hostnames for one route. A route's own `hostnames` list
+wins, then its single `hostname`, then gatewayApi.gateway.hostname.
+Usage: include "openzro.gatewayApi.hostnames" (dict "route" $r "default" $gw.gateway.hostname)
+*/}}
+{{- define "openzro.gatewayApi.hostnames" -}}
+{{- $hosts := .route.hostnames -}}
+{{- if not $hosts -}}
+{{- $hosts = list (default .default .route.hostname) -}}
+{{- end -}}
+{{- $lines := list -}}
+{{- range $hosts -}}
+{{- $lines = append $lines (printf "- %s" (quote .)) -}}
+{{- end -}}
+{{- join "\n" $lines -}}
+{{- end -}}
