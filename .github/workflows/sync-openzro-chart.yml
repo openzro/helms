@@ -186,6 +186,17 @@ jobs:
             exit 0
           fi
 
+          # An open PR for this release means the work is done and is
+          # waiting for review. Re-pushing would only rewrite its branch
+          # (and re-run its checks) every six hours, so stop here, green.
+          # Same idea as check-pr in sync-operator-charts.yml.
+          OPEN=$(gh api "repos/${{ github.repository }}/pulls?state=open&head=${{ github.repository_owner }}:${BRANCH}" \
+            -q '.[0].number // empty')
+          if [ -n "$OPEN" ]; then
+            echo "pull request #$OPEN for $BRANCH is already open — waiting for it to be merged"
+            exit 0
+          fi
+
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
@@ -194,10 +205,19 @@ jobs:
           # failed to open the PR, and without it every later run stays
           # red until someone deletes the branch by hand. This workflow
           # is the only writer of these branches.
+          #
+          # The lease carries an explicit expected value. A bare
+          # --force-with-lease has nothing to compare against here: the
+          # default checkout fetches main only, and a branch made with
+          # `checkout -b` has no upstream, so git rejects any existing
+          # remote branch as "(stale info)" -- which kept this job red
+          # from 2026-12-13 while #23 sat open. An empty expected value
+          # means "the branch must not exist yet".
+          EXPECT=$(git ls-remote origin "refs/heads/${BRANCH}" | cut -f1)
           git checkout -b "$BRANCH"
           git add -A charts/openzro/
           git commit -m "chore(charts/openzro): track openZro ${APP}"
-          git push --force-with-lease origin "$BRANCH"
+          git push --force-with-lease="${BRANCH}:${EXPECT}" origin "$BRANCH"
 
           if ! gh pr create \
             --title "chore(charts/openzro): track openZro ${APP}" \
