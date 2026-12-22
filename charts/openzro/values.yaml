@@ -484,7 +484,10 @@ management:
       trustedHTTPProxies: []
       ## @param management.config.reverseProxy.trustedHTTPProxiesCount Number of trusted proxies to consume from X-Forwarded-For.
       trustedHTTPProxiesCount: 0
-      ## @param management.config.reverseProxy.trustedPeers WireGuard peer CIDRs trusted as reverse proxies.
+      ## @param management.config.reverseProxy.trustedPeers Source IP prefixes of the proxy or ingress that
+      ## connects to the management gRPC server. Only connections from these prefixes may set the client IP
+      ## through X-Forwarded-For / X-Real-IP. The default 0.0.0.0/0 trusts those headers from anyone, so a
+      ## client can spoof its IP (peer location, geolocation posture checks); set it to your proxy's addresses.
       trustedPeers:
         - "0.0.0.0/0"
 
