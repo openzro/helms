@@ -2350,21 +2350,11 @@ dex:
 
     grpc:
       addr: 0.0.0.0:5557
-      # Default plaintext — chart NÃO provisiona o Secret openzro-dex-grpc
-      # com material mTLS, e shipar paths apontando para arquivos
-      # inexistentes coloca o Dex pod em CrashLoop com `watch dir for
-      # TLS reloader: no such file or directory` no first install.
-      #
-      # Para ligar mTLS:
-      #   1. Provisionar o Secret openzro-dex-grpc com tls.crt/tls.key/ca.crt
-      #      (cert-manager Issuer in-cluster ou openzro-operator-config chart).
-      #   2. Setar tlsCert/tlsKey/tlsClientCA nos paths abaixo nos values overrides:
-      #        tlsCert: /etc/dex/grpc-certs/server.crt
-      #        tlsKey:  /etc/dex/grpc-certs/server.key
-      #        tlsClientCA: /etc/dex/grpc-certs/ca.crt
-      #   3. Adicionar volume + volumeMount apontando para o Secret.
-      #   4. No management, exportar OPENZRO_DEX_GRPC_CA_CERT/CLIENT_CERT/CLIENT_KEY
-      #      apontando para os paths montados (e remover OPENZRO_DEX_GRPC_INSECURE).
+      # Plaintext by default. To require mTLS, see the dexGrpcTls block:
+      # set these three to /etc/dex/grpc-certs/tls.crt, tls.key and
+      # ca.crt. Paths to files that do not exist crash-loop Dex with
+      # "watch dir for TLS reloader: no such file or directory", which
+      # is why the defaults stay empty.
       tlsCert: ""
       tlsKey: ""
       tlsClientCA: ""
@@ -2434,19 +2424,17 @@ dex:
   #     the openZro brand theme by creating a ConfigMap named
   #     `<release>-dex-theme` with the contents of
   #     `deploy/dev-idp/web/themes/openzro/` from openzro/openzro.
-  #   - dex-grpc-certs: if absent, the management binary must be
-  #     started with OPENZRO_DEX_GRPC_INSECURE=true (loopback dev
-  #     mode). Production should provision the secret via
-  #     cert-manager (see openzro-operator-config chart).
+  #   - dex-grpc-certs: Dex's gRPC serving certificate. Absent until
+  #     dexGrpcTls.certManager.create issues it (or you provide it);
+  #     only read once dex.config.grpc points at it. See dexGrpcTls.
   volumes:
-    # NAO mountar /srv/dex/web/themes/openzro/ por default. A imagem
-    # ghcr.io/openzro/dex traz o tema baked, e mountar com ConfigMap
-    # `optional: true` quando ela nao existe cria um dir VAZIO que
-    # mascara os assets baked — todos os styles/icons retornam 404
-    # e a tela de login fica unstyled. Operadores que querem
-    # sobrescrever o tema com customizacao propria adicionam o volume
-    # explicitamente via dex.volumes em seu values, junto com a
-    # ConfigMap `openzro-dex-theme` no mesmo namespace.
+    # Do not mount anything over /srv/dex/web/themes/openzro/ by
+    # default. The ghcr.io/openzro/dex image ships the theme baked in,
+    # and an optional ConfigMap mount that does not exist creates an
+    # EMPTY directory that hides the baked assets: every style and icon
+    # returns 404 and the login page renders unstyled. To override the
+    # theme, add the volume explicitly in your values together with an
+    # `openzro-dex-theme` ConfigMap in the same namespace.
     - name: dex-grpc-certs
       secret:
         secretName: openzro-dex-grpc
@@ -2496,6 +2484,97 @@ dex:
   # full EnvVar entries (valueFrom, etc.) use `envVars: []` instead.
   env:
     DEX_API_CONNECTORS_CRUD: "true"
+
+## @section Dex gRPC mTLS
+##
+## Dex's gRPC API (port 5557) has no authentication of its own: anything
+## that reaches it can create connectors, OAuth clients and passwords.
+## Management uses it for the dashboard's Authentication Providers tab
+## and for SCIM local users. This block puts mutual TLS in front of it:
+## Dex only accepts clients presenting a certificate from a CA private to
+## this release, and management is the only workload holding one.
+##
+## Off by default, because it needs cert-manager (or Secrets you bring).
+##
+## Enabling it on a fresh install:
+##
+##   dexGrpcTls:
+##     enabled: true
+##     certManager:
+##       create: true
+##   dex:
+##     config:
+##       grpc:
+##         tlsCert: /etc/dex/grpc-certs/tls.crt
+##         tlsKey: /etc/dex/grpc-certs/tls.key
+##         tlsClientCA: /etc/dex/grpc-certs/ca.crt
+##
+## The server Secret defaults to `<fullname>-dex-grpc`. For a release
+## named `openzro` that is `openzro-dex-grpc`, the Secret the dex.volumes
+## default already mounts at /etc/dex/grpc-certs. With another release
+## name, or if you override dex.volumes / dex.volumeMounts, mount that
+## Secret yourself (the Dex subchart does not template volume names). The chart refuses to
+## render with enabled=true while the three dex.config.grpc paths are
+## empty: in that state management would require TLS while Dex serves
+## plaintext.
+##
+## On a running install, switch over in two steps so nothing mounts a
+## Secret that does not exist yet:
+##   1. certManager.create=true only. Wait until the Certificates are Ready.
+##   2. enabled=true plus the dex.config.grpc paths. Drop any
+##      OPENZRO_DEX_GRPC_INSECURE / OPENZRO_DEX_GRPC_ADDR you set by hand;
+##      the chart wires the address and the three certificate paths.
+##   While Dex and management roll, Dex admin calls can fail for a few
+##   moments (the dashboard's Authentication Providers tab, SCIM). Login
+##   does not use this port and is not affected.
+##
+## Rotation: neither side picks up a renewed certificate on its own.
+## Management reads its client certificate once at startup. Dex v2.45
+## watches its certificate files, but a Secret volume update swaps a
+## symlink it does not watch, so it keeps serving the old certificate.
+## A renewed leaf is issued renewBefore ahead of expiry and the old one
+## stays valid until then, so restarting both workloads at any point in
+## that window is enough. With Stakater Reloader installed:
+##
+##   dex:
+##     deploymentAnnotations:
+##       secret.reloader.stakater.com/reload: <server Secret>
+##   management:
+##     deploymentAnnotations:
+##       secret.reloader.stakater.com/reload: <client Secret>
+##
+dexGrpcTls:
+  # -- Wire management to Dex's gRPC API over mTLS: sets
+  # OPENZRO_DEX_GRPC_ADDR and the CA / client certificate paths, and
+  # mounts the client Secret. Requires the three dex.config.grpc TLS paths.
+  enabled: false
+  # -- Dex gRPC port management dials.
+  port: 5557
+  # -- Cluster DNS suffix used in OPENZRO_DEX_GRPC_ADDR and in the
+  # server certificate's SANs.
+  clusterDomain: cluster.local
+  # -- Secret with Dex's serving certificate (tls.crt, tls.key, ca.crt).
+  # Empty means `<fullname>-dex-grpc`.
+  serverSecretName: ""
+  # -- Secret with management's client certificate (tls.crt, tls.key,
+  # ca.crt). Empty means `<fullname>-dex-grpc-client`.
+  clientSecretName: ""
+  # -- Where the client Secret is mounted in the management pod.
+  clientMountPath: /etc/openzro-dex-grpc
+  certManager:
+    # -- Issue a release-private CA plus the server and client
+    # certificates with cert-manager. Independent of `enabled`, so the
+    # certificates can be issued before anything uses them.
+    create: false
+    # -- Leaf certificate lifetime.
+    duration: 8760h
+    # -- Renew leaves this long before they expire.
+    renewBefore: 720h
+    # -- CA lifetime. When the CA renews, both leaves must be reissued and
+    # Dex and management restarted, so keep it long.
+    caDuration: 87600h
+    # -- Renew the CA this long before it expires.
+    caRenewBefore: 8760h
 
 ## @section Gateway API (modern alternative to Ingress)
 ##

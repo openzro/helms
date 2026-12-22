@@ -1,0 +1,131 @@
+{{- /*
+cert-manager material for mTLS on Dex's gRPC API (port 5557), rendered
+when dexGrpcTls.certManager.create=true.
+
+Dex's gRPC API has no authentication of its own: anything that reaches
+the port can create connectors, clients and passwords. With
+tlsClientCA set, Dex requires a client certificate signed by that CA,
+so only management (which holds the client Secret) gets through.
+
+The CA is private to this release and never leaves the namespace:
+
+  <fullname>-dex-grpc-selfsigned  Issuer      bootstraps the CA
+  <fullname>-dex-grpc-ca          Certificate the CA (isCA)
+  <fullname>-dex-grpc-ca          Issuer      signs the two leaves
+  server Secret                   Certificate Dex's serving cert
+  client Secret                   Certificate management's client cert
+
+Each leaf Secret carries tls.crt, tls.key and ca.crt, which is the
+layout both sides read.
+
+create is independent of dexGrpcTls.enabled so a running install can
+issue the certificates first, check they are Ready, and switch Dex and
+management over in a second step.
+*/ -}}
+{{- if .Values.dexGrpcTls.certManager.create -}}
+{{- $fullname := include "openzro.fullname" . -}}
+{{- $ns := include "openzro.namespace" . -}}
+{{- $cm := .Values.dexGrpcTls.certManager -}}
+{{- $dex := include "openzro.dex.fullname" . -}}
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $fullname }}-dex-grpc-selfsigned
+  namespace: {{ $ns }}
+  labels:
+    {{- include "openzro.common.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dex-grpc-tls
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $fullname }}-dex-grpc-ca
+  namespace: {{ $ns }}
+  labels:
+    {{- include "openzro.common.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dex-grpc-tls
+spec:
+  isCA: true
+  commonName: {{ printf "%s dex gRPC CA" $fullname | quote }}
+  secretName: {{ $fullname }}-dex-grpc-ca
+  duration: {{ $cm.caDuration | quote }}
+  renewBefore: {{ $cm.caRenewBefore | quote }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: {{ $fullname }}-dex-grpc-selfsigned
+    kind: Issuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: {{ $fullname }}-dex-grpc-ca
+  namespace: {{ $ns }}
+  labels:
+    {{- include "openzro.common.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dex-grpc-tls
+spec:
+  ca:
+    secretName: {{ $fullname }}-dex-grpc-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "openzro.dexGrpcTls.serverSecretName" . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "openzro.common.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dex-grpc-tls
+spec:
+  secretName: {{ include "openzro.dexGrpcTls.serverSecretName" . }}
+  commonName: {{ include "openzro.dexGrpcTls.host" . | quote }}
+  dnsNames:
+    - {{ $dex | quote }}
+    - {{ printf "%s.%s" $dex $ns | quote }}
+    - {{ printf "%s.%s.svc" $dex $ns | quote }}
+    - {{ include "openzro.dexGrpcTls.host" . | quote }}
+  usages:
+    - server auth
+    - digital signature
+    - key encipherment
+  duration: {{ $cm.duration | quote }}
+  renewBefore: {{ $cm.renewBefore | quote }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ $fullname }}-dex-grpc-ca
+    kind: Issuer
+    group: cert-manager.io
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ include "openzro.dexGrpcTls.clientSecretName" . }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "openzro.common.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dex-grpc-tls
+spec:
+  secretName: {{ include "openzro.dexGrpcTls.clientSecretName" . }}
+  commonName: {{ printf "%s-management" $fullname | quote }}
+  usages:
+    - client auth
+    - digital signature
+    - key encipherment
+  duration: {{ $cm.duration | quote }}
+  renewBefore: {{ $cm.renewBefore | quote }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    name: {{ $fullname }}-dex-grpc-ca
+    kind: Issuer
+    group: cert-manager.io
+{{- end }}

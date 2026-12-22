@@ -413,3 +413,94 @@ configSecret.name=<this>.
 {{- printf "%s-dex-config" (include "openzro.fullname" .) -}}
 {{- end -}}
 
+
+{{/*
+Dex gRPC mTLS (dexGrpcTls.*).
+
+The Dex subchart names its Service with the upstream "dex.fullname"
+rule. Mirror that rule here so the server certificate's SANs and
+management's OPENZRO_DEX_GRPC_ADDR agree with the Service that
+actually exists.
+*/}}
+{{- define "openzro.dex.fullname" -}}
+{{- $dex := .Values.dex | default dict -}}
+{{- if $dex.fullnameOverride -}}
+{{- $dex.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default "dex" $dex.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Fully-qualified host management dials and the server cert covers. */}}
+{{- define "openzro.dexGrpcTls.host" -}}
+{{- printf "%s.%s.svc.%s" (include "openzro.dex.fullname" .) (include "openzro.namespace" .) .Values.dexGrpcTls.clusterDomain -}}
+{{- end -}}
+
+{{/*
+Server Secret. For a release named "openzro" the default is
+openzro-dex-grpc, which the dex.volumes default already mounts
+(optional) at /etc/dex/grpc-certs, so such an install only has to
+point dex.config.grpc at the files.
+*/}}
+{{- define "openzro.dexGrpcTls.serverSecretName" -}}
+{{- .Values.dexGrpcTls.serverSecretName | default (printf "%s-dex-grpc" (include "openzro.fullname" .)) -}}
+{{- end -}}
+
+{{- define "openzro.dexGrpcTls.clientSecretName" -}}
+{{- .Values.dexGrpcTls.clientSecretName | default (printf "%s-dex-grpc-client" (include "openzro.fullname" .)) -}}
+{{- end -}}
+
+{{/*
+Refuse half-configured mTLS. If management is told to use mTLS while
+the bundled Dex still serves plaintext, the handshake fails and the
+auth-providers API and SCIM return 503. Catch it at render time.
+*/}}
+{{- define "openzro.dexGrpcTls.validate" -}}
+{{- if and .Values.dexGrpcTls.enabled .Values.dex.enabled -}}
+{{- $grpc := dig "config" "grpc" dict .Values.dex -}}
+{{- if or (not $grpc.tlsCert) (not $grpc.tlsKey) (not $grpc.tlsClientCA) -}}
+{{- fail "dexGrpcTls.enabled=true requires dex.config.grpc.tlsCert, tlsKey and tlsClientCA to be set, so Dex requires the client certificate management presents (see the dexGrpcTls block in values.yaml)" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "openzro.management.dexGrpcTls.env" -}}
+{{- if .Values.dexGrpcTls.enabled }}
+{{- $dir := .Values.dexGrpcTls.clientMountPath }}
+- name: OPENZRO_DEX_GRPC_ADDR
+  value: {{ printf "%s:%v" (include "openzro.dexGrpcTls.host" .) .Values.dexGrpcTls.port | quote }}
+- name: OPENZRO_DEX_GRPC_CA_CERT
+  value: {{ printf "%s/ca.crt" $dir | quote }}
+- name: OPENZRO_DEX_GRPC_CLIENT_CERT
+  value: {{ printf "%s/tls.crt" $dir | quote }}
+- name: OPENZRO_DEX_GRPC_CLIENT_KEY
+  value: {{ printf "%s/tls.key" $dir | quote }}
+{{- end }}
+{{- end -}}
+
+{{- define "openzro.management.dexGrpcTls.volumeMount" -}}
+{{- if .Values.dexGrpcTls.enabled }}
+- name: dex-grpc-client
+  mountPath: {{ .Values.dexGrpcTls.clientMountPath }}
+  readOnly: true
+{{- end }}
+{{- end -}}
+
+{{/*
+Not optional on purpose: a missing Secret holds the new pod in
+ContainerCreating while the old ones keep serving. An optional mount
+would start management without the files, and it refuses to boot
+when the configured certificate paths cannot be read.
+*/}}
+{{- define "openzro.management.dexGrpcTls.volume" -}}
+{{- if .Values.dexGrpcTls.enabled }}
+- name: dex-grpc-client
+  secret:
+    secretName: {{ include "openzro.dexGrpcTls.clientSecretName" . }}
+{{- end }}
+{{- end -}}
