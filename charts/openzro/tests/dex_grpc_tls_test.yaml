@@ -1,0 +1,217 @@
+suite: dex gRPC mTLS
+release:
+  name: openzro
+  namespace: idp
+templates:
+  - management-deployment.yaml
+  - dex-grpc-tls.yaml
+  - management-secret.yaml
+
+tests:
+  # ── defaults: nothing changes for existing installs ───────────────────────
+
+  - it: renders no cert-manager resources by default
+    template: dex-grpc-tls.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: management gets no dex TLS env or mount by default
+    template: management-deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENZRO_DEX_GRPC_CLIENT_CERT
+          any: true
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: dex-grpc-client
+          any: true
+
+  # ── step 1: certificates only ─────────────────────────────────────────────
+
+  - it: create=true alone issues the CA chain and both leaves
+    template: dex-grpc-tls.yaml
+    set:
+      dexGrpcTls.certManager.create: true
+    asserts:
+      - hasDocuments:
+          count: 5
+
+  - it: the CA issuer signs with the CA certificate's Secret
+    template: dex-grpc-tls.yaml
+    documentIndex: 2
+    set:
+      dexGrpcTls.certManager.create: true
+    asserts:
+      - isKind:
+          of: Issuer
+      - equal:
+          path: spec.ca.secretName
+          value: openzro-dex-grpc-ca
+
+  - it: create=true alone leaves management untouched
+    template: management-deployment.yaml
+    set:
+      dexGrpcTls.certManager.create: true
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: dex-grpc-client
+          any: true
+
+  - it: the CA certificate is a CA, signed by the self-signed issuer
+    template: dex-grpc-tls.yaml
+    documentIndex: 1
+    set:
+      dexGrpcTls.certManager.create: true
+    asserts:
+      - equal:
+          path: spec.isCA
+          value: true
+      - equal:
+          path: spec.issuerRef.name
+          value: openzro-dex-grpc-selfsigned
+
+  - it: the server certificate covers the Dex Service's names
+    template: dex-grpc-tls.yaml
+    documentIndex: 3
+    set:
+      dexGrpcTls.certManager.create: true
+    asserts:
+      - equal:
+          path: spec.secretName
+          value: openzro-dex-grpc
+      - equal:
+          path: spec.dnsNames
+          value:
+            - openzro-dex
+            - openzro-dex.idp
+            - openzro-dex.idp.svc
+            - openzro-dex.idp.svc.cluster.local
+      - contains:
+          path: spec.usages
+          content: server auth
+      - equal:
+          path: spec.issuerRef.name
+          value: openzro-dex-grpc-ca
+
+  - it: the client certificate is client-auth only
+    template: dex-grpc-tls.yaml
+    documentIndex: 4
+    set:
+      dexGrpcTls.certManager.create: true
+    asserts:
+      - equal:
+          path: spec.secretName
+          value: openzro-dex-grpc-client
+      - contains:
+          path: spec.usages
+          content: client auth
+      - notContains:
+          path: spec.usages
+          content: server auth
+
+  - it: SANs follow the Dex subchart's fullnameOverride
+    template: dex-grpc-tls.yaml
+    documentIndex: 3
+    set:
+      dexGrpcTls.certManager.create: true
+      dex.fullnameOverride: idp
+    asserts:
+      - contains:
+          path: spec.dnsNames
+          content: idp.idp.svc.cluster.local
+
+  # ── step 2: management switched to mTLS ───────────────────────────────────
+
+  - it: enabled=true refuses to render while Dex still serves plaintext
+    template: management-deployment.yaml
+    set:
+      dexGrpcTls.enabled: true
+    asserts:
+      - failedTemplate:
+          errorPattern: "dexGrpcTls.enabled=true requires dex.config.grpc.tlsCert, tlsKey and tlsClientCA"
+
+  - it: enabled=true with an external Dex (dex.enabled=false) skips the check
+    template: management-deployment.yaml
+    set:
+      dexGrpcTls.enabled: true
+      dex.enabled: false
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENZRO_DEX_GRPC_CLIENT_KEY
+            value: /etc/openzro-dex-grpc/tls.key
+
+  - it: enabled=true wires all three paths and the address together
+    template: management-deployment.yaml
+    set: &enabled
+      dexGrpcTls.enabled: true
+      dex.config.grpc.tlsCert: /etc/dex/grpc-certs/tls.crt
+      dex.config.grpc.tlsKey: /etc/dex/grpc-certs/tls.key
+      dex.config.grpc.tlsClientCA: /etc/dex/grpc-certs/ca.crt
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENZRO_DEX_GRPC_ADDR
+            value: openzro-dex.idp.svc.cluster.local:5557
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENZRO_DEX_GRPC_CA_CERT
+            value: /etc/openzro-dex-grpc/ca.crt
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENZRO_DEX_GRPC_CLIENT_CERT
+            value: /etc/openzro-dex-grpc/tls.crt
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENZRO_DEX_GRPC_CLIENT_KEY
+            value: /etc/openzro-dex-grpc/tls.key
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENZRO_DEX_GRPC_INSECURE
+          any: true
+
+  - it: the client Secret mount is required, not optional
+    template: management-deployment.yaml
+    set: *enabled
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: dex-grpc-client
+            secret:
+              secretName: openzro-dex-grpc-client
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: dex-grpc-client
+            mountPath: /etc/openzro-dex-grpc
+            readOnly: true
+
+  # Kubernetes applies the LAST env entry with a given name. envRaw is
+  # rendered after the chart-wired entries; the order itself is checked
+  # with helm template, since a JSONPath filter returns the first match.
+  - it: management.envRaw entries are still rendered alongside the wired ones
+    template: management-deployment.yaml
+    set:
+      <<: *enabled
+      management.envRaw:
+        - name: OPENZRO_DEX_GRPC_ADDR
+          value: dex.other:5557
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPENZRO_DEX_GRPC_ADDR
+            value: dex.other:5557

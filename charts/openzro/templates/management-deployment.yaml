@@ -1,4 +1,5 @@
 {{- if .Values.management.enabled -}}
+{{- include "openzro.dexGrpcTls.validate" . -}}
 {{- $kind := include "openzro.cluster.workloadKind" . -}}
 apiVersion: apps/v1
 kind: {{ $kind }}
@@ -124,6 +125,9 @@ spec:
                   override via management.envRaw below — K8s applies env in
                   order and the LAST entry with a given name wins. */}}
           {{- include "openzro.management.autoWiredEnv" . | nindent 12 }}
+          {{- /* Dex gRPC mTLS (dexGrpcTls.enabled). Placed before
+                 management.env/envRaw so an operator override still wins. */}}
+          {{- with include "openzro.management.dexGrpcTls.env" . }}{{ . | trim | nindent 12 }}{{- end }}
           {{- range $key, $val := .Values.management.env }}
             - name: {{ $key }}
               value: {{ $val | quote }}
@@ -189,6 +193,7 @@ spec:
             - mountPath: /var/lib/openzro
               name: management
           {{- include "openzro.management.tls.volumeMount" . | nindent 12 }}
+          {{- with include "openzro.management.dexGrpcTls.volumeMount" . }}{{ . | trim | nindent 12 }}{{- end }}
           {{- if .Values.management.volumeMounts }}
           {{- .Values.management.volumeMounts | toYaml | nindent 12 }}
           {{- end }}
@@ -220,6 +225,7 @@ spec:
           emptyDir: {}
           {{- end }}
           {{- include "openzro.management.tls.volume" . | nindent 8 }}
+          {{- with include "openzro.management.dexGrpcTls.volume" . }}{{ . | trim | nindent 8 }}{{- end }}
           {{- if  .Values.management.volumes }}
           {{- .Values.management.volumes | toYaml | nindent 8 }}
           {{- end }}

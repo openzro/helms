@@ -393,6 +393,17 @@ The most-tweaked groups during a real install:
 | dex.volumes[0].name | string | `"dex-grpc-certs"` |  |
 | dex.volumes[0].secret.optional | bool | `true` |  |
 | dex.volumes[0].secret.secretName | string | `"openzro-dex-grpc"` |  |
+| dexGrpcTls.certManager.caDuration | string | `"87600h"` | CA lifetime. When the CA renews, both leaves must be reissued and Dex and management restarted, so keep it long. |
+| dexGrpcTls.certManager.caRenewBefore | string | `"8760h"` | Renew the CA this long before it expires. |
+| dexGrpcTls.certManager.create | bool | `false` | Issue a release-private CA plus the server and client certificates with cert-manager. Independent of `enabled`, so the certificates can be issued before anything uses them. |
+| dexGrpcTls.certManager.duration | string | `"8760h"` | Leaf certificate lifetime. |
+| dexGrpcTls.certManager.renewBefore | string | `"720h"` | Renew leaves this long before they expire. |
+| dexGrpcTls.clientMountPath | string | `"/etc/openzro-dex-grpc"` | Where the client Secret is mounted in the management pod. |
+| dexGrpcTls.clientSecretName | string | `""` | Secret with management's client certificate (tls.crt, tls.key, ca.crt). Empty means `<fullname>-dex-grpc-client`. |
+| dexGrpcTls.clusterDomain | string | `"cluster.local"` | Cluster DNS suffix used in OPENZRO_DEX_GRPC_ADDR and in the server certificate's SANs. |
+| dexGrpcTls.enabled | bool | `false` | Wire management to Dex's gRPC API over mTLS: sets OPENZRO_DEX_GRPC_ADDR and the CA / client certificate paths, and mounts the client Secret. Requires the three dex.config.grpc TLS paths. |
+| dexGrpcTls.port | int | `5557` | Dex gRPC port management dials. |
+| dexGrpcTls.serverSecretName | string | `""` | Secret with Dex's serving certificate (tls.crt, tls.key, ca.crt). Empty means `<fullname>-dex-grpc`. |
 | extraManifests | object | `{}` |  |
 | fullnameOverride | string | `""` |  |
 | gatewayApi.createGateway | bool | `true` |  |
